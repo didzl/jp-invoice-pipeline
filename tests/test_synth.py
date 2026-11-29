@@ -57,10 +57,25 @@ def test_scanned_page_is_not_blank(tmp_path):
 def test_cli_writes_manifest(tmp_path):
     main(["--n", "4", "--seed", "1", "--out", str(tmp_path)])
     assert len(list(tmp_path.glob("*.pdf"))) == 4
-    jsons = list(tmp_path.glob("*.json"))
+    jsons = list(tmp_path.glob("inv-*.json"))
     assert len(jsons) == 4
     Invoice.model_validate_json(jsons[0].read_text(encoding="utf-8"))
     rows = [json.loads(l) for l in (tmp_path / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 4
     assert sum(r["variant"] == "scanned" for r in rows) == 2
     assert {r["layout"] for r in rows} == {"a", "b", "c"}
+
+
+def test_cli_writes_supplier_master_with_deliberate_gaps(tmp_path):
+    import re
+
+    main(["--n", "20", "--seed", "1", "--out", str(tmp_path)])
+    master = {s["registration_number"]: s["name"]
+              for s in json.loads((tmp_path / "suppliers.json").read_text(encoding="utf-8"))}
+    assert all(re.fullmatch(r"T\d{13}", reg) for reg in master)
+    for i in range(20):
+        inv = Invoice.model_validate_json((tmp_path / f"inv-{i:04d}.json").read_text(encoding="utf-8"))
+        if i % 10 == 9 or inv.registration_number is None:
+            assert inv.registration_number not in master
+        else:
+            assert master[inv.registration_number] == inv.issuer_name

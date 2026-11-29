@@ -22,6 +22,15 @@ def normalize_text(s: str | None) -> str | None:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s))
 
 
+_MISSING = {"", "-", "ー", "―"}
+
+
+def _registration(s: str | None) -> str | None:
+    # The PDF prints "-" when there is no number; a model echoing it means "missing", same as None.
+    n = normalize_text(s)
+    return None if n is None or n in _MISSING else n
+
+
 def parse_amount(s: str) -> int:
     digits = re.sub(r"[^0-9]", "", unicodedata.normalize("NFKC", s))
     if not digits:
@@ -34,7 +43,7 @@ def flatten(inv: Invoice) -> dict[str, str | int | None]:
     t8, t10 = by_rate.get(8), by_rate.get(10)
     return {
         "issuer_name": normalize_text(inv.issuer_name),
-        "registration_number": normalize_text(inv.registration_number),
+        "registration_number": _registration(inv.registration_number),
         "issue_date": inv.issue_date.isoformat(),
         "due_date": inv.due_date.isoformat() if inv.due_date else None,
         "total_amount": inv.total_amount,

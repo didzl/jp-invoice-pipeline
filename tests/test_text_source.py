@@ -46,6 +46,20 @@ def test_short_text_layer_falls_back_to_ocr(tmp_path):
     assert get_text(p, FakeOcr()).source == "ocr"
 
 
+def test_threshold_is_per_page(tmp_path):
+    # Two scanned pages each stamped with 25 chars of text layer: 50 in total, but every page is a scan.
+    p = tmp_path / "stamped.pdf"
+    c = Canvas(str(p))
+    for _ in range(2):
+        c.drawString(30, 800, "SCANNED 2026-11-29 12:00 X")
+        c.showPage()
+    c.save()
+    ocr = FakeOcr()
+    res = get_text(p, ocr)
+    assert res.source == "ocr"
+    assert ocr.calls == 2
+
+
 def test_multipage_text_in_order(tmp_path):
     inv = random_invoice(random.Random(3))
     p = tmp_path / "c.pdf"

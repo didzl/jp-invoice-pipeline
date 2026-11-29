@@ -51,8 +51,46 @@ def test_cli_with_fake_extractor(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "extract_from_pdf", fake)
     cli.main(["--data", str(data), "--models", "claude-haiku-5-5", "--modes", "pipeline", "native", "--out", str(out)])
 
+    assert len(next(out.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()) == 8
     md = next(out.glob("*.md")).read_text(encoding="utf-8")
     assert "1.00" in md
     report = json.loads(next(out.glob("*.json")).read_text(encoding="utf-8"))
     assert len(report["results"]) == 8
     assert report["summary"]["claude-haiku-5-5/native/all"]["doc_exact_rate"] == 1.0
+
+
+def _row():
+    return {"id": "d1", "variant": "scanned"}
+
+
+def test_unexpected_error_is_recorded_not_raised(tmp_path, monkeypatch):
+    def boom(pdf, ocr):
+        raise RuntimeError("tesseract crashed")
+
+    monkeypatch.setattr(cli, "get_text", boom)
+    r = cli._run_one(tmp_path / "x.pdf", _row(), TRUTH, "claude-haiku-5-5", "pipeline", None, None)
+    assert r.predicted is None
+    assert "RuntimeError" in r.error
+
+
+def test_unknown_model_rejected_before_any_call():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.main(["--models", "claude-unknown"])
+
+
+def test_pipeline_latency_includes_text_step(tmp_path, monkeypatch):
+    import time
+
+    def slow_text(pdf, ocr):
+        time.sleep(0.05)
+        return TextResult(text="t", source="ocr")
+
+    inv = Invoice(issuer_name="A", registration_number=None, issue_date="2024-04-01", due_date=None,
+                  total_amount=0, tax_lines=[])
+    monkeypatch.setattr(cli, "get_text", slow_text)
+    monkeypatch.setattr(cli, "extract_from_text",
+                        lambda t, c, m: Extraction(invoice=inv, input_tokens=1, output_tokens=1, latency_s=0.0, model=m))
+    r = cli._run_one(tmp_path / "x.pdf", _row(), TRUTH, "claude-haiku-5-5", "pipeline", None, None)
+    assert r.latency_s >= 0.05

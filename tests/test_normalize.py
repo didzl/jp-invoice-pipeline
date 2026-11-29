@@ -15,6 +15,13 @@ def test_normalize_text_fullwidth_and_spaces():
     assert normalize_text(None) is None
 
 
+def test_flatten_treats_dash_registration_as_missing():
+    for dash in ("-", "－", "ー", " "):
+        inv = Invoice(issuer_name="A", registration_number=dash, issue_date=date(2024, 4, 1),
+                      due_date=None, total_amount=0, tax_lines=[])
+        assert flatten(inv)["registration_number"] is None
+
+
 def test_flatten_keys_and_missing_rate():
     inv = Invoice(
         issuer_name="株式会社ＡＢＣ",

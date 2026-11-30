@@ -112,3 +112,50 @@ def test_skip_locked_second_worker_gets_other_doc(db_url):
         assert worker.process_one(conn2, _deps()) == second
         conn1.rollback()
         assert _row(conn2, first)["status"] == "uploaded"
+
+
+def test_registers_with_normalized_registration_number(db_url):
+    noisy = CLEAN.model_copy(update={"registration_number": "Ｔ1234 567890123"})
+
+    class StrictErp(FakeErp):
+        def register(self, inv, key):
+            assert inv.registration_number == "T1234567890123", inv.registration_number
+            return super().register(inv, key)
+
+    def extract(path):
+        return Extraction(invoice=noisy, input_tokens=1, output_tokens=1, latency_s=0.0, model="claude-haiku-5-5")
+
+    with store.connect(db_url) as conn:
+        doc = store.insert_document(conn, "a.pdf", b"%PDF a")
+        deps = worker.WorkerDeps(extract=extract, erp=StrictErp())
+        worker.process_one(conn, deps)
+        worker.process_one(conn, deps)
+        assert _row(conn, doc)["status"] == "registered"
+
+
+def test_run_reconnects_after_connection_loss(monkeypatch):
+    import psycopg
+
+    class FakeConn:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    conns, outcomes = [], [psycopg.OperationalError("server closed the connection"), 7, None]
+
+    def connect():
+        conns.append(FakeConn())
+        return conns[-1]
+
+    def process_one(conn, deps):
+        result = outcomes.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(worker, "process_one", process_one)
+    monkeypatch.setattr(worker.store, "status_counts", lambda conn: {})
+    worker.run(_deps(), once=True, poll=0, connect=connect)
+    assert len(conns) == 2 and conns[0].closed
+    assert outcomes == []

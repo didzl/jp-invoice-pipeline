@@ -22,6 +22,7 @@ from invoice_pipeline import store
 from invoice_pipeline.env import load_dotenv
 from invoice_pipeline.erp_client import ErpClient
 from invoice_pipeline.extract import Extraction, extract_from_text
+from invoice_pipeline.normalize import normalize_text
 from invoice_pipeline.ocr import TesseractEngine
 from invoice_pipeline.pricing import PRICES, cost_usd
 from invoice_pipeline.schema import Invoice
@@ -68,6 +69,8 @@ def _stage_a(conn, doc: dict, deps: WorkerDeps) -> None:
 
 def _stage_b(conn, doc: dict, deps: WorkerDeps) -> None:
     inv = Invoice.model_validate(doc["extraction"]["invoice"])
+    # Rules and ERP must see the same number: OCR noise like "Ｔ1234 5678..." passes the rules once normalized.
+    inv = inv.model_copy(update={"registration_number": normalize_text(inv.registration_number)})
     failures = validate(inv, deps.erp.find_supplier)
     if failures:
         conn.execute(
@@ -114,6 +117,32 @@ def process_one(conn: psycopg.Connection, deps: WorkerDeps) -> int | None:
         return doc["id"]
 
 
+def run(deps: WorkerDeps, *, once: bool, poll: float, connect: Callable[[], psycopg.Connection] = store.connect) -> None:
+    """Process documents until the queue is empty (once) or forever. A dropped DB connection is reopened."""
+    conn = None
+    while True:
+        try:
+            if conn is None:
+                conn = connect()
+            doc_id = process_one(conn, deps)
+        except psycopg.OperationalError as e:
+            # The claimed row's lock dies with the connection, so the document is simply reclaimed later.
+            print(f"database unavailable, retrying in {poll}s: {e}", flush=True)
+            if conn is not None:
+                conn.close()
+            conn = None
+            time.sleep(poll)
+            continue
+        if doc_id is not None:
+            print(f"processed {doc_id}", flush=True)
+        elif once:
+            print(store.status_counts(conn))
+            conn.close()
+            return
+        else:
+            time.sleep(poll)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="drain the queue, then exit")
@@ -129,15 +158,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     with store.connect() as conn:
         store.migrate(conn)
-        while True:
-            doc_id = process_one(conn, deps)
-            if doc_id is not None:
-                print(f"processed {doc_id}", flush=True)
-            elif args.once:
-                print(store.status_counts(conn))
-                return
-            else:
-                time.sleep(args.poll)
+    run(deps, once=args.once, poll=args.poll)
 
 
 if __name__ == "__main__":

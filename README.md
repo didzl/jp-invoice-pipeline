@@ -66,6 +66,13 @@ uv run python -m invoice_pipeline.ingest data/synth
 uv run python -m invoice_pipeline.worker --once
 ```
 
+If the ERP was down long enough for documents to end in `failed` after extraction, requeue them without paying for extraction again:
+
+```sql
+UPDATE documents SET status = 'extracted', attempts = 0, next_attempt_at = now()
+WHERE status = 'failed' AND extraction IS NOT NULL;
+```
+
 ## License
 
 MIT. The bundled IPAex Gothic font (`assets/fonts/`) is distributed under the IPA Font License.

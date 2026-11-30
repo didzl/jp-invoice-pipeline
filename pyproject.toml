@@ -8,12 +8,16 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.14.0",
     "faker>=40.63.0",
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
     "pdfplumber>=0.11.11",
     "pillow>=13.0.0",
+    "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pypdfium2>=5.15.2",
     "pytesseract>=0.3.13",
     "reportlab>=5.1.2",
+    "uvicorn>=0.55.0",
 ]
 
 [build-system]
@@ -24,3 +28,6 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.uv.build-backend]
+module-name = ["invoice_pipeline", "mock_erp"]

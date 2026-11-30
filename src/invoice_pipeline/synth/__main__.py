@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(args.seed)
-    rows = []
+    rows, suppliers = [], []
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.n):
             doc_id, layout = f"inv-{i:04d}", LAYOUTS[i % len(LAYOUTS)]
@@ -32,9 +32,13 @@ def main(argv: list[str] | None = None) -> None:
                 render_pdf(inv, layout, pdf)
             (args.out / f"{doc_id}.json").write_text(inv.model_dump_json(indent=2), encoding="utf-8")
             rows.append({"id": doc_id, "layout": layout, "variant": variant})
+            # Every 10th issuer is left out of the master so the supplier_match rule has real misses.
+            if inv.registration_number and i % 10 != 9:
+                suppliers.append({"registration_number": inv.registration_number, "name": inv.issuer_name})
     (args.out / "manifest.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
     )
+    (args.out / "suppliers.json").write_text(json.dumps(suppliers, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"wrote {len(rows)} invoices to {args.out}")
 
 

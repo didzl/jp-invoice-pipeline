@@ -5,12 +5,13 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Annotated
 
 import httpx
 import psycopg
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
@@ -19,6 +20,7 @@ from invoice_pipeline.erp_client import ErpClient, ErpError
 from invoice_pipeline.schema import Invoice, TaxLine
 
 STATES = ("uploaded", "extracted", "needs_review", "registered", "failed", "rejected")
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # per request; Starlette spools the whole body before a handler runs
 _INT_FIELDS = ("total_amount", "tax8_taxable", "tax8_tax", "tax10_taxable", "tax10_tax")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
@@ -81,6 +83,20 @@ def create_app(connect: Callable[[], psycopg.Connection], erp) -> FastAPI:
         yield
 
     api = FastAPI(title="Invoice review", lifespan=lifespan)
+
+    @api.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            # No Origin (curl, tests) is allowed; browsers always send it on POST, so CSRF stays blocked.
+            if origin is not None and urlparse(origin).netloc != request.headers.get("host"):
+                return PlainTextResponse("cross-origin request refused", status_code=403)
+            length = request.headers.get("content-length")
+            if length is None and request.url.path == "/upload":
+                return PlainTextResponse("Content-Length required", status_code=411)
+            if length is not None and int(length) > MAX_UPLOAD_BYTES:
+                return PlainTextResponse("request too large", status_code=413)
+        return await call_next(request)
 
     def _doc(conn, doc_id: int) -> dict:
         row = conn.execute("SELECT * FROM documents WHERE id = %s", (doc_id,)).fetchone()

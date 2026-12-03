@@ -1,8 +1,10 @@
 # jp-invoice-pipeline
 
+[![CI](https://github.com/didzl/jp-invoice-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/didzl/jp-invoice-pipeline/actions/workflows/ci.yml)
+
 Extract structured data from Japanese invoice PDFs (請求書), digital or scanned, with Claude. Validate the result and register it in an ERP.
 
-> Status: weeks 1–2 of 4 are done (extraction, evaluation, validation rules, queue worker, mock ERP). The review UI and full Docker Compose come next. See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
+> Status: weeks 1–3 of 4 are done (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, CI). The model comparison and a demo video come next. See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
 
 ## How it works
 
@@ -17,6 +19,8 @@ Documents move through a PostgreSQL table used as a queue. Workers claim rows wi
 uploaded ──(A: extract with Claude)──► extracted ──(B: rules)──┬─► registered    (ERP accepted it)
                                                                └─► needs_review  (a rule failed)
 any stage failing 3 times ──► failed      (retries after 10 s, then 60 s)
+needs_review ──(a person approves)──► same rules again ──► registered, or still needs_review
+needs_review ──(a person rejects)───► rejected
 ```
 
 - **Two stages:** the paid extraction result is saved before the ERP is called, so an ERP outage retries only stage B and never pays for extraction twice.
@@ -25,6 +29,15 @@ any stage failing 3 times ──► failed      (retries after 10 s, then 60 s)
 
 - **Extracted fields:** issuer, qualified-invoice registration number (`T` + 13 digits), issue date, due date, total amount, and the taxable amount and tax for each rate (8% and 10%).
 - **Evaluation:** synthetic invoices come with their own ground truth, which gives per-field accuracy, document exact-match rate, cost per document and latency per document. Scores are reported separately for digital and scanned PDFs, and compared against sending the PDF to Claude directly ("native").
+
+## Review screen
+
+`http://localhost:8000` lists every document with live status counts and takes PDF uploads. Opening a document shows the PDF next to the extracted fields and the rules that failed. A reviewer can:
+
+- **fix fields and approve**: the corrected invoice goes through the same rules as the model's; it is registered only if they pass, otherwise the failures are shown again with the edits kept;
+- **reject** with a note.
+
+The model's original output is kept unchanged; the reviewer's version is stored next to it, so how often people had to correct the model can be measured. This is a local demo: there is no authentication.
 
 ## First results (claude-haiku-5-5, 20 synthetic invoices)
 
@@ -45,26 +58,39 @@ Both pipeline misses were OCR kanji confusions in the issuer name (印刷 → �
 
 About $0.003 in total. Uploading the same 10 PDFs again and rerunning the worker created no new rows and no new ERP invoices.
 
-## Run it
+## Run everything with Docker
+
+```powershell
+Copy-Item .env.example .env          # then set ANTHROPIC_API_KEY
+uv run python -m invoice_pipeline.synth --n 20 --seed 42 --out data/synth   # supplier master for the mock ERP
+docker compose up --build
+```
+
+Then open `http://localhost:8000` and upload PDFs from `data/synth`. Compose runs `db` (PostgreSQL), `erp` (mock ERP), `worker` (restarts on failure) and `web`, all from one image.
+
+## Run it without Docker
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), and Tesseract 5 with `jpn` traineddata on `PATH` (needed for scanned PDFs only).
 
-```bash
+```powershell
 uv sync
-uv run pytest -q                                   # no network, no API key needed
-cp .env.example .env                               # then set ANTHROPIC_API_KEY
+uv run pytest -q                                   # no API key needed; DB tests skip without Postgres
+Copy-Item .env.example .env                        # then set ANTHROPIC_API_KEY
 uv run python -m invoice_pipeline.synth --n 20 --seed 42 --out data/synth
 uv run python -m invoice_pipeline.eval --data data/synth --models claude-haiku-5-5 --modes pipeline native
 ```
 
-The queue pipeline also needs Docker (for Postgres):
+The queue pipeline needs Postgres (here from Compose) and the mock ERP:
 
-```bash
+```powershell
 docker compose up -d --wait db
-SUPPLIERS_PATH=data/synth/suppliers.json uv run uvicorn mock_erp.app:app --port 8001   # in a second terminal
+$env:SUPPLIERS_PATH = "data/synth/suppliers.json"; uv run uvicorn mock_erp.app:app --port 8001   # second terminal
 uv run python -m invoice_pipeline.ingest data/synth
 uv run python -m invoice_pipeline.worker --once
+uv run uvicorn invoice_pipeline.web.app:app --port 8000                                          # review screen
 ```
+
+On macOS/Linux, set the variable with `SUPPLIERS_PATH=data/synth/suppliers.json uv run ...` instead.
 
 If the ERP was down long enough for documents to end in `failed` after extraction, requeue them without paying for extraction again:
 

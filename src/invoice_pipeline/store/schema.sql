@@ -19,3 +19,10 @@ CREATE TABLE IF NOT EXISTS documents (
 -- The worker's claim query only ever looks at due rows in the two queue states.
 CREATE INDEX IF NOT EXISTS documents_due_idx ON documents (next_attempt_at)
     WHERE status IN ('uploaded', 'extracted');
+
+-- Week 3: human review. Re-created each run so the allowed states stay in step with this file.
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_check;
+ALTER TABLE documents ADD CONSTRAINT documents_status_check
+    CHECK (status IN ('uploaded', 'extracted', 'needs_review', 'registered', 'failed', 'rejected'));
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS corrected jsonb;    -- reviewer's version; extraction stays as the model wrote it
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS review_note text;

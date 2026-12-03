@@ -70,8 +70,9 @@ def test_cli_writes_supplier_master_with_deliberate_gaps(tmp_path):
     import re
 
     main(["--n", "20", "--seed", "1", "--out", str(tmp_path)])
-    master = {s["registration_number"]: s["name"]
-              for s in json.loads((tmp_path / "suppliers.json").read_text(encoding="utf-8"))}
+    rows = json.loads((tmp_path / "suppliers.json").read_text(encoding="utf-8"))
+    assert {s["tax_rounding"] for s in rows} == {"floor"}  # matches how the generator computes tax
+    master = {s["registration_number"]: s["name"] for s in rows}
     assert all(re.fullmatch(r"T\d{13}", reg) for reg in master)
     for i in range(20):
         inv = Invoice.model_validate_json((tmp_path / f"inv-{i:04d}.json").read_text(encoding="utf-8"))

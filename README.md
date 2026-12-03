@@ -34,7 +34,7 @@ needs_review ──(a person rejects)───► rejected
 ```
 
 - **Two stages:** the paid extraction result is saved before the ERP is called, so an ERP outage retries only stage B and never pays for extraction twice.
-- **Rules (deterministic):** registration number is `T` + 13 digits; per-rate amounts sum to the total; due date is not before issue date; the issuer matches the ERP supplier master.
+- **Rules (deterministic):** registration number is `T` + 13 digits; per-rate amounts sum to the total; due date is not before issue date; the issuer matches the ERP supplier master; each rate's tax equals taxable × rate rounded the way that supplier rounds (`floor`, `half_up` (四捨五入) or `ceil`, from the supplier master; if the master does not say, any of the three is accepted).
 - **Exactly-once registration:** the worker sends `Idempotency-Key: invoice-<sha256 of the PDF>`. If the ERP accepted an invoice but the worker crashed before saving that, the retry gets the same ERP id back instead of creating a duplicate.
 
 - **Extracted fields:** issuer, qualified-invoice registration number (`T` + 13 digits), issue date, due date, total amount, and the taxable amount and tax for each rate (8% and 10%).
@@ -63,7 +63,7 @@ Same prompt and settings for both models; one run on 2026-12-03, about $0.64 in 
 All 3 misses were Haiku reading scanned PDFs through OCR text:
 
 - two registration numbers: the leading `T` came back as `イ`, and a stray `O` was inserted (`TO0932…`). The `registration_format` rule catches both, so they go to human review instead of the ERP;
-- one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so **no rule catches the amounts** (this invoice still went to review, but only because it has no registration number). A ±1 yen rate check would not catch it either: 128,027 × 10% = 12,802.7, which rounds to 12,803. Only a check that knows the supplier's rounding method (floor, round or ceil, e.g. stored in the supplier master) would.
+- one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so `tax_sum` passes. The `tax_rounding` rule catches this kind of miss when the supplier's rounding method is known: 128,027 × 10% = 12,802.7, and a `floor` supplier must charge 12,802. This particular invoice has no registration number, so its supplier cannot be looked up and only the any-rounding check applies, which 12,803 passes; it still went to review for the missing registration number.
 
 Sonnet repaired the same OCR noise every time, at about 15× the cost.
 

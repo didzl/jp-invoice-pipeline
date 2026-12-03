@@ -5,9 +5,10 @@ from fastapi.testclient import TestClient
 
 from invoice_pipeline.erp_client import ErpClient, ErpError
 from invoice_pipeline.schema import Invoice, TaxLine
+from invoice_pipeline.validate import Supplier
 from mock_erp.app import create_app
 
-SUPPLIERS = [{"registration_number": "T1234567890123", "name": "株式会社ABC"}]
+SUPPLIERS = [{"registration_number": "T1234567890123", "name": "株式会社ABC", "tax_rounding": "floor"}]
 
 
 def _inv(**overrides) -> Invoice:
@@ -24,7 +25,7 @@ def http():
 
 def test_find_supplier_hit_and_miss(http):
     erp = ErpClient(http)
-    assert erp.find_supplier("T1234567890123") == "株式会社ABC"
+    assert erp.find_supplier("T1234567890123") == Supplier("株式会社ABC", "floor")
     assert erp.find_supplier("T0000000000000") is None
 
 

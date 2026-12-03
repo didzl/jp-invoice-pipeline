@@ -34,7 +34,8 @@ def main(argv: list[str] | None = None) -> None:
             rows.append({"id": doc_id, "layout": layout, "variant": variant})
             # Every 10th issuer is left out of the master so the supplier_match rule has real misses.
             if inv.registration_number and i % 10 != 9:
-                suppliers.append({"registration_number": inv.registration_number, "name": inv.issuer_name})
+                suppliers.append({"registration_number": inv.registration_number, "name": inv.issuer_name,
+                                  "tax_rounding": "floor"})  # generate.py computes tax with floor
     (args.out / "manifest.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
     )

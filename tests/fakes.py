@@ -4,6 +4,7 @@ from datetime import date
 
 from invoice_pipeline.erp_client import ErpError
 from invoice_pipeline.schema import Invoice, TaxLine
+from invoice_pipeline.validate import Supplier
 
 CLEAN = Invoice(issuer_name="株式会社ABC", registration_number="T1234567890123",
                 issue_date=date(2024, 4, 1), due_date=date(2024, 4, 30), total_amount=1100,
@@ -17,7 +18,8 @@ class FakeErp:
         self.keys: list[str] = []
 
     def find_supplier(self, reg):
-        return self.master.get(reg)
+        name = self.master.get(reg)
+        return Supplier(name) if name else None
 
     def register(self, inv, key):
         self.keys.append(key)

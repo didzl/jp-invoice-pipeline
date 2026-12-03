@@ -49,3 +49,17 @@ def test_missing_key_is_400(http):
 def test_unknown_supplier_is_422(http):
     body = _inv(registration_number="T0000000000000").model_dump(mode="json")
     assert http.post("/invoices", json=body, headers={"Idempotency-Key": "k"}).status_code == 422
+
+
+def test_find_supplier_with_slash_is_a_miss_not_a_wrong_route():
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(404)
+
+    erp = ErpClient(httpx.Client(base_url="http://erp", transport=httpx.MockTransport(handler)))
+    assert erp.find_supplier("T12/34") is None
+    assert seen == ["/suppliers/T12%2F34"]

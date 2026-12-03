@@ -1,4 +1,11 @@
-# Week 2: Postgres only. App services (worker, ERP, review UI) join in week 3.
+# docker compose up --build  ->  review UI on http://localhost:8000, mock ERP on http://localhost:8001
+x-app: &app
+  build: .
+  image: jp-invoice-pipeline
+  environment:
+    DATABASE_URL: postgresql://invoice:invoice@db:5432/invoice
+    ERP_URL: http://erp:8001
+
 services:
   db:
     image: postgres:17
@@ -15,6 +22,38 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  erp:
+    <<: *app
+    command: ["uvicorn", "mock_erp.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      SUPPLIERS_PATH: /data/synth/suppliers.json
+    volumes:
+      - ./data:/data:ro
+    ports:
+      - "8001:8001"
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "invoice_pipeline.worker"]
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+      erp:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:

@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 import httpx
 
 from invoice_pipeline.schema import Invoice
@@ -14,7 +16,7 @@ class ErpClient:
         self.http = http
 
     def find_supplier(self, registration_number: str) -> str | None:
-        r = self.http.get(f"/suppliers/{registration_number}")
+        r = self.http.get(f"/suppliers/{quote(registration_number, safe='')}")
         if r.status_code == 404:
             return None
         if r.is_error:

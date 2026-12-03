@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +16,7 @@ def create_app(suppliers: list[dict]) -> FastAPI:
     master = {s["registration_number"]: s["name"] for s in suppliers}
     # shortcut: registrations live in memory and are lost on restart, fine for a mock.
     by_key: dict[str, tuple[dict, str]] = {}
+    lock = threading.Lock()  # sync endpoints run in a threadpool; check-then-insert must be atomic
 
     @api.get("/suppliers/{registration_number}")
     def get_supplier(registration_number: str) -> dict:
@@ -28,17 +30,18 @@ def create_app(suppliers: list[dict]) -> FastAPI:
         if not idempotency_key:
             raise HTTPException(400, "Idempotency-Key header is required")
         body = inv.model_dump(mode="json")
-        if idempotency_key in by_key:
-            seen_body, invoice_id = by_key[idempotency_key]
-            if seen_body != body:
-                raise HTTPException(409, "Idempotency-Key reused with a different body")
-            response.status_code = 200
+        with lock:
+            if idempotency_key in by_key:
+                seen_body, invoice_id = by_key[idempotency_key]
+                if seen_body != body:
+                    raise HTTPException(409, "Idempotency-Key reused with a different body")
+                response.status_code = 200
+                return {"invoice_id": invoice_id}
+            if inv.registration_number not in master:
+                raise HTTPException(422, "unknown supplier")
+            invoice_id = f"ERP-{len(by_key) + 1:06d}"
+            by_key[idempotency_key] = (body, invoice_id)
             return {"invoice_id": invoice_id}
-        if inv.registration_number not in master:
-            raise HTTPException(422, "unknown supplier")
-        invoice_id = f"ERP-{len(by_key) + 1:06d}"
-        by_key[idempotency_key] = (body, invoice_id)
-        return {"invoice_id": invoice_id}
 
     return api
 

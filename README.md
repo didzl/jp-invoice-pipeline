@@ -63,7 +63,7 @@ Same prompt and settings for both models; one run on 2026-12-03, about $0.64 in 
 All 3 misses were Haiku reading scanned PDFs through OCR text:
 
 - two registration numbers: the leading `T` came back as `イ`, and a stray `O` was inserted (`TO0932…`). The `registration_format` rule catches both, so they go to human review instead of the ERP;
-- one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so **no current rule catches it**; a rate check (`tax ≈ taxable × rate`) would.
+- one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so **no rule catches the amounts** (this invoice still went to review, but only because it has no registration number). A ±1 yen rate check would not catch it either: 128,027 × 10% = 12,802.7, which rounds to 12,803. Only a check that knows the supplier's rounding method (floor, round or ceil, e.g. stored in the supplier master) would.
 
 Sonnet repaired the same OCR noise every time, at about 15× the cost.
 

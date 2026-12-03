@@ -1,0 +1,29 @@
+<section id="review" class="panel">
+  {% if message %}<p class="ok">{{ message }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <p>Status: <span class="status {{ doc.status }}">{{ doc.status }}</span>
+     {% if doc.erp_invoice_id %} · ERP {{ doc.erp_invoice_id }}{% endif %}</p>
+  {% if doc.last_error %}<p class="error">Last error: {{ doc.last_error }}</p>{% endif %}
+  {% if doc.review_note %}<p>Note: {{ doc.review_note }}</p>{% endif %}
+  {% if failures %}
+  <h3>Rules that failed</h3>
+  <ul>{% for f in failures %}<li><code>{{ f.rule }}</code>: {{ f.detail }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if doc.status == "needs_review" %}
+  <form hx-post="/documents/{{ doc.id }}/approve" hx-target="#review" hx-swap="outerHTML">
+    {% for name in ["issuer_name", "registration_number", "issue_date", "due_date", "total_amount",
+                    "tax8_taxable", "tax8_tax", "tax10_taxable", "tax10_tax"] %}
+    <label for="{{ name }}">{{ name }}</label>
+    <input type="text" id="{{ name }}" name="{{ name }}" value="{{ values.get(name, '') }}">
+    {% endfor %}
+    <p><button type="submit">Approve</button></p>
+  </form>
+  <form hx-post="/documents/{{ doc.id }}/reject" hx-target="#review" hx-swap="outerHTML">
+    <label for="note">Reject note</label>
+    <input type="text" id="note" name="note">
+    <p><button type="submit">Reject</button></p>
+  </form>
+  {% elif values %}
+  <dl>{% for k, v in values.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  {% endif %}
+</section>

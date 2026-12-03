@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.filename }} - Invoice review{% endblock %}
+{% block main %}
+<h2>{{ doc.filename }} <span class="status {{ doc.status }}">{{ doc.status }}</span></h2>
+<div class="split">
+  <iframe src="/documents/{{ doc.id }}/pdf" title="{{ doc.filename }}"></iframe>
+  {% include "_review_panel.html" %}
+</div>
+{% endblock %}

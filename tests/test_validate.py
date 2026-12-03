@@ -1,9 +1,11 @@
 from datetime import date
 
-from invoice_pipeline.schema import Invoice, TaxLine
-from invoice_pipeline.validate import validate
+import pytest
 
-MASTER = {"T1234567890123": "株式会社ABC"}.get
+from invoice_pipeline.schema import Invoice, TaxLine
+from invoice_pipeline.validate import Supplier, validate
+
+MASTER = {"T1234567890123": Supplier("株式会社ABC")}.get
 
 
 def _inv(**overrides) -> Invoice:
@@ -57,3 +59,42 @@ def test_missing_registration_skips_lookup():
     assert calls == []
     assert _rules(failures) == ["registration_format", "supplier_match"]
     assert failures[1].detail == "no registration number"
+
+
+def _with_rounding(method):
+    return {"T1234567890123": Supplier("株式会社ABC", method)}.get
+
+
+def _one_line(taxable, tax):
+    return _inv(total_amount=taxable + tax, tax_lines=[TaxLine(rate=10, taxable_amount=taxable, tax_amount=tax)])
+
+
+@pytest.mark.parametrize("method, tax", [("floor", 12802), ("half_up", 12803), ("ceil", 12803)])
+def test_tax_rounding_with_known_method_passes(method, tax):
+    assert validate(_one_line(128027, tax), _with_rounding(method)) == []
+
+
+@pytest.mark.parametrize("method, tax", [("floor", 12803), ("half_up", 12802), ("ceil", 12802)])
+def test_tax_rounding_with_known_method_fails_off_by_one(method, tax):
+    failures = validate(_one_line(128027, tax), _with_rounding(method))
+    assert _rules(failures) == ["tax_rounding"]
+    assert method in failures[0].detail
+
+
+def test_half_up_rounds_exact_half_up():
+    # 1005 x 10% = 100.5 -> 101 (四捨五入), not 100 as banker's rounding would give
+    assert validate(_one_line(1005, 101), _with_rounding("half_up")) == []
+
+
+def test_tax_rounding_unknown_method_allows_any_rounding_but_not_more():
+    assert validate(_one_line(128027, 12802), MASTER) == []
+    assert validate(_one_line(128027, 12803), MASTER) == []
+    assert _rules(validate(_one_line(128027, 12804), MASTER)) == ["tax_rounding"]
+
+
+def test_tax_rounding_checks_each_rate():
+    inv = _inv(total_amount=1080 + 1100, tax_lines=[TaxLine(rate=8, taxable_amount=1000, tax_amount=80),
+                                                     TaxLine(rate=10, taxable_amount=1000, tax_amount=99)])
+    failures = validate(inv, _with_rounding("floor"))
+    assert _rules(failures) == ["tax_sum", "tax_rounding"]
+    assert failures[1].detail.startswith("10%")

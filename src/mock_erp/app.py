@@ -13,7 +13,7 @@ from invoice_pipeline.schema import Invoice
 
 def create_app(suppliers: list[dict]) -> FastAPI:
     api = FastAPI(title="Mock ERP")
-    master = {s["registration_number"]: s["name"] for s in suppliers}
+    master = {s["registration_number"]: s for s in suppliers}
     # shortcut: registrations live in memory and are lost on restart, fine for a mock.
     by_key: dict[str, tuple[dict, str]] = {}
     lock = threading.Lock()  # sync endpoints run in a threadpool; check-then-insert must be atomic
@@ -22,7 +22,8 @@ def create_app(suppliers: list[dict]) -> FastAPI:
     def get_supplier(registration_number: str) -> dict:
         if registration_number not in master:
             raise HTTPException(404, "unknown supplier")
-        return {"registration_number": registration_number, "name": master[registration_number]}
+        s = master[registration_number]
+        return {"registration_number": registration_number, "name": s["name"], "tax_rounding": s.get("tax_rounding")}
 
     @api.post("/invoices", status_code=201)
     def register(inv: Invoice, response: Response,

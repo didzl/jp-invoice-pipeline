@@ -23,3 +23,30 @@ def test_status_check_rejects_unknown_state(db_url):
         doc = store.insert_document(conn, "a.pdf", b"x")
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute("UPDATE documents SET status = 'done' WHERE id = %s", (doc,))
+
+
+def test_status_check_accepts_rejected(db_url):
+    with store.connect(db_url) as conn:
+        doc = store.insert_document(conn, "a.pdf", b"x")
+        conn.execute("UPDATE documents SET status = 'rejected' WHERE id = %s", (doc,))
+
+
+def test_migrate_concurrently(db_url):
+    import threading
+
+    errors, barrier = [], threading.Barrier(2)
+
+    def go():
+        try:
+            with store.connect(db_url) as conn:
+                barrier.wait()
+                store.migrate(conn)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []

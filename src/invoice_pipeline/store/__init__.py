@@ -19,7 +19,12 @@ def connect(url: str | None = None) -> psycopg.Connection:
     return psycopg.connect(url or default_url(), row_factory=dict_row, connect_timeout=5)
 
 
+MIGRATION_LOCK = 7_324_001
+
+
 def migrate(conn: psycopg.Connection) -> None:
+    # web and worker both migrate at start; the lock makes concurrent ALTER TABLEs take turns.
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
     conn.execute(files(__package__).joinpath("schema.sql").read_text(encoding="utf-8"))
     conn.commit()
 

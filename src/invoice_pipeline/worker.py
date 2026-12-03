@@ -27,7 +27,7 @@ from invoice_pipeline.ocr import TesseractEngine
 from invoice_pipeline.pricing import PRICES, cost_usd
 from invoice_pipeline.schema import Invoice
 from invoice_pipeline.text_source import get_text
-from invoice_pipeline.validate import validate
+from invoice_pipeline.validate import RuleFailure, validate
 
 MAX_ATTEMPTS = 3
 RETRY_DELAYS_S = (10, 60)  # wait after failed attempt 1 and 2; attempt 3 failing -> failed
@@ -67,24 +67,29 @@ def _stage_a(conn, doc: dict, deps: WorkerDeps) -> None:
     )
 
 
-def _stage_b(conn, doc: dict, deps: WorkerDeps) -> None:
-    inv = Invoice.model_validate(doc["extraction"]["invoice"])
+def settle(conn, doc_id: int, sha256: str, inv: Invoice, erp) -> list[RuleFailure]:
+    """Validate, then register or park for review. Shared by the worker (stage B) and human approval."""
     # Rules and ERP must see the same number: OCR noise like "Ｔ1234 5678..." passes the rules once normalized.
     inv = inv.model_copy(update={"registration_number": normalize_text(inv.registration_number)})
-    failures = validate(inv, deps.erp.find_supplier)
+    failures = validate(inv, erp.find_supplier)
     if failures:
         conn.execute(
             "UPDATE documents SET status = 'needs_review', failures = %s, updated_at = now() WHERE id = %s",
-            (Jsonb([{"rule": f.rule, "detail": f.detail} for f in failures]), doc["id"]),
+            (Jsonb([{"rule": f.rule, "detail": f.detail} for f in failures]), doc_id),
         )
-        return
+        return failures
     # Same key on every retry: if ERP registered but our commit failed, the retry replays, not duplicates.
-    erp_id = deps.erp.register(inv, f"invoice-{doc['sha256']}")
+    erp_id = erp.register(inv, f"invoice-{sha256}")
     conn.execute(
-        "UPDATE documents SET status = 'registered', erp_invoice_id = %s, last_error = NULL,"
+        "UPDATE documents SET status = 'registered', erp_invoice_id = %s, failures = NULL, last_error = NULL,"
         " updated_at = now() WHERE id = %s",
-        (erp_id, doc["id"]),
+        (erp_id, doc_id),
     )
+    return []
+
+
+def _stage_b(conn, doc: dict, deps: WorkerDeps) -> None:
+    settle(conn, doc["id"], doc["sha256"], Invoice.model_validate(doc["extraction"]["invoice"]), deps.erp)
 
 
 def process_one(conn: psycopg.Connection, deps: WorkerDeps) -> int | None:

@@ -7,7 +7,7 @@ from importlib.resources import files
 import psycopg
 from psycopg.rows import dict_row
 
-DEFAULT_URL = "postgresql://invoice:invoice@localhost:5432/invoice"
+DEFAULT_URL = "postgresql://invoice:invoice@127.0.0.1:5432/invoice"
 
 
 def default_url() -> str:

@@ -15,8 +15,15 @@ class ErpClient:
     def __init__(self, http: httpx.Client):
         self.http = http
 
+    def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
+        # An unreachable ERP (refused, timed out) is the same failure to callers as an ERP error status.
+        try:
+            return self.http.request(method, url, **kwargs)
+        except httpx.HTTPError as e:
+            raise ErpError(f"{type(e).__name__}: {e}") from e
+
     def find_supplier(self, registration_number: str) -> str | None:
-        r = self.http.get(f"/suppliers/{quote(registration_number, safe='')}")
+        r = self._send("GET", f"/suppliers/{quote(registration_number, safe='')}")
         if r.status_code == 404:
             return None
         if r.is_error:
@@ -24,8 +31,8 @@ class ErpClient:
         return r.json()["name"]
 
     def register(self, inv: Invoice, idempotency_key: str) -> str:
-        r = self.http.post("/invoices", json=inv.model_dump(mode="json"),
-                           headers={"Idempotency-Key": idempotency_key})
+        r = self._send("POST", "/invoices", json=inv.model_dump(mode="json"),
+                       headers={"Idempotency-Key": idempotency_key})
         if r.is_error:
             raise ErpError(f"{r.status_code}: {r.text}")
         return r.json()["invoice_id"]

@@ -50,3 +50,8 @@ def test_migrate_concurrently(db_url):
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_default_url_uses_ipv4_loopback():
+    # Compose publishes Postgres on 127.0.0.1 only; "localhost" tries ::1 first and waits out connect_timeout.
+    assert "@127.0.0.1:" in store.DEFAULT_URL

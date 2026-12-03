@@ -63,3 +63,28 @@ def test_find_supplier_with_slash_is_a_miss_not_a_wrong_route():
     erp = ErpClient(httpx.Client(base_url="http://erp", transport=httpx.MockTransport(handler)))
     assert erp.find_supplier("T12/34") is None
     assert seen == ["/suppliers/T12%2F34"]
+
+
+@pytest.mark.parametrize("method", ["find_supplier", "register"])
+def test_unreachable_erp_raises_erp_error(method):
+    import httpx
+
+    def refuse(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    erp = ErpClient(httpx.Client(base_url="http://erp", transport=httpx.MockTransport(refuse)))
+    with pytest.raises(ErpError, match="connection refused"):
+        if method == "find_supplier":
+            erp.find_supplier("T1234567890123")
+        else:
+            erp.register(_inv(), "k1")
+
+
+def test_compose_publishes_ports_on_localhost_only():
+    import re
+    from pathlib import Path
+
+    compose = (Path(__file__).parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    published = re.findall(r'^\s*-\s*"([^"]+:\d+)"\s*$', compose, flags=re.M)
+    assert published, "no published ports found"
+    assert all(p.startswith("127.0.0.1:") for p in published), published

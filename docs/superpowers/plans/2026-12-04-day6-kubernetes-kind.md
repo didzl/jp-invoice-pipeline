@@ -15,7 +15,7 @@
 - Earlier constraints still hold: English code/commits/README, Conventional Commits, commit per task after checks pass, never push or merge without asking, tests and CI never call the real Claude API, secrets only in `.env` (never in git).
 - Branch: `day6`. Merge commit into main: `feat: merge day6 - ...`.
 - Decisions (user-approved):
-  - Cluster: kind, cluster name `invoice`. No kind config file (defaults are enough; no port mappings because access is port-forward only).
+  - Cluster: kind, cluster name `invoice`, created from `k8s/kind-config.yaml` locally and in CI. The file only pins `nodes[0].image` to a `kindest/node:vX.Y.Z@sha256:...` taken from the release notes of the kind version actually installed (never from memory), so local and CI run the same Kubernetes version. Docker Desktop's kubectl is v1.36; the node must be within one minor version of it. No port mappings (access is port-forward only).
   - Manifests: plain YAML + Kustomize in `k8s/`. No Helm, no Ingress, no NodePort.
   - Namespace `invoice`, set once via `namespace:` in `k8s/kustomization.yaml`; the namespace itself is created with `kubectl create namespace invoice` (before secrets).
   - Postgres: `postgres:17`, StatefulSet `db`, replicas 1, `volumeClaimTemplates` 1Gi, headless Service `db` (port 5432). Readiness: `pg_isready -U invoice -d invoice`.
@@ -27,10 +27,11 @@
   - Image: `jp-invoice-pipeline:latest`, `imagePullPolicy: Never` (the `latest` tag would otherwise default to `Always` and fail to pull).
   - erp: Deployment + Service `erp` port 8001, command `uvicorn mock_erp.app:app --host 0.0.0.0 --port 8001`, readinessProbe `GET /openapi.json` (FastAPI default, no code change).
   - web: Deployment + Service `web` port 8000, image default command, `ERP_URL=http://erp:8001`, `DATABASE_URL` from Secret `db`, readinessProbe `GET /` (it queries the DB, so ready means DB reachable).
-  - worker: Deployment, command `python -m invoice_pipeline.worker`, env from Secrets `db` (`DATABASE_URL` only) and `anthropic`, `ERP_URL=http://erp:8001`. No probe (no HTTP server).
+  - worker: Deployment, command `python -m invoice_pipeline.worker`, `ERP_URL=http://erp:8001`. No probe (no HTTP server).
+  - Secret wiring in app containers: explicit `env[].valueFrom.secretKeyRef` only (`DATABASE_URL` from `db`, `ANTHROPIC_API_KEY` from `anthropic`), never `envFrom`, so extra keys in `.env` never reach a pod. Postgres alone uses `envFrom` on Secret `db`.
   - web and worker get an initContainer `wait-for-db` (`postgres:17`, `until pg_isready -h db -U invoice; do sleep 1; done`).
   - Resources: app containers requests `cpu: 100m, memory: 128Mi`, limits `memory: 512Mi` (worker `1Gi`, Tesseract); db requests `100m/256Mi`, limit `512Mi`. No CPU limits.
-  - Access: `kubectl -n invoice port-forward svc/web 8000:8000` (binds 127.0.0.1).
+  - Access: `kubectl -n invoice port-forward svc/web 18000:8000` (binds 127.0.0.1). Local ports 18000/18001 so Compose (8000/8001) can stay up.
   - No `securityContext.runAsNonRoot`: the image's user is the name `app`, and kubelet refuses to verify a non-numeric user. The image already runs as non-root.
 - Out of scope: Helm, Ingress, HA Postgres, cloud deploy, real-key E2E in CI, NetworkPolicy.
 
@@ -47,6 +48,7 @@
 ### Task 1: Postgres on kind
 
 **Files:**
+- Create: `k8s/kind-config.yaml` (not listed in `kustomization.yaml`)
 - Create: `k8s/kustomization.yaml` (`namespace: invoice`, `resources:` list — start with `db.yaml`)
 - Create: `k8s/db.yaml` (StatefulSet `db` + headless Service `db`, per Global Constraints)
 
@@ -55,11 +57,11 @@
 
 - [ ] **Step 1: Install kind (user approves the command first)**
 
-Run: `winget install Kubernetes.kind`, open a new shell. Expected: `kind version` prints `kind v0.x`.
+Run: `winget install Kubernetes.kind`. Append `/c/Users/HanPC/AppData/Local/Microsoft/WinGet/Links` to PATH in `.superpowers/env.sh` (the agent's Bash does not pick up the new PATH). Expected: `source .superpowers/env.sh && kind version` prints `kind v0.x`.
 
-- [ ] **Step 2: Create the cluster**
+- [ ] **Step 2: Pin the node image and create the cluster**
 
-Run: `kind create cluster --name invoice` then `kubectl cluster-info --context kind-invoice`. Expected: control plane URL on `127.0.0.1`.
+Write `k8s/kind-config.yaml` with the node image and digest listed for this kind version in its GitHub release notes. Run: `kind create cluster --name invoice --config k8s/kind-config.yaml` then `kubectl cluster-info --context kind-invoice`. Expected: control plane URL on `127.0.0.1`; `kubectl version` shows server and client within one minor version.
 
 - [ ] **Step 3: Write `k8s/kustomization.yaml` and `k8s/db.yaml`**
 
@@ -117,11 +119,11 @@ Expected: all three `condition met` without re-applying.
 
 - [ ] **Step 5: Smoke through port-forward**
 
-Run (Bash, background port-forward): `kubectl -n invoice port-forward svc/web 8000:8000 &` and `kubectl -n invoice port-forward svc/erp 8001:8001 &`, then `curl -fsS -o /dev/null -w "%{http_code}\n" localhost:8000/` and `curl -fsS localhost:8001/openapi.json`. Expected: `200`; ERP OpenAPI JSON.
+Run (Bash, background port-forward): `kubectl -n invoice port-forward svc/web 18000:8000 &` and `kubectl -n invoice port-forward svc/erp 18001:8001 &`, then `curl -fsS -o /dev/null -w "%{http_code}\n" localhost:18000/` and `curl -fsS localhost:18001/openapi.json`. Expected: `200`; ERP OpenAPI JSON.
 
 - [ ] **Step 6: One real document end to end (ask the user first: ~$0.0003 on Haiku)**
 
-Upload one PDF from `data/synth` in the browser at `http://localhost:8000`. Expected: within ~30 s it reaches `registered` with an `ERP-` id (`kubectl -n invoice logs deploy/worker` shows `processed 1`).
+Upload one PDF from `data/synth` in the browser at `http://localhost:18000`. Expected: within ~30 s it reaches `registered` with an `ERP-` id (`kubectl -n invoice logs deploy/worker` shows `processed 1`).
 
 - [ ] **Step 7: Data survives a db restart (Review Focus 3)**
 
@@ -143,11 +145,11 @@ Run: `kubectl -n invoice delete pod db-0`, `kubectl -n invoice rollout status st
 
 - [ ] **Step 1: Add job `k8s`** (`runs-on: ubuntu-latest`), steps in this order:
   1. `actions/checkout@v4`
-  2. `helm/kind-action@v1` with `cluster_name: invoice` (check the current major version on its README before pinning)
+  2. `helm/kind-action` with `cluster_name: invoice`, `config: k8s/kind-config.yaml`, and `version:` set to the same kind version as local (check the action's current major on its README)
   3. `docker build -t jp-invoice-pipeline:latest .` and `kind load docker-image jp-invoice-pipeline:latest --name invoice`
   4. Create namespace, Secret `db` (same literals as Task 1), Secret `anthropic` with `--from-literal=ANTHROPIC_API_KEY=dummy-ci-key` (comment: the smoke test never extracts), ConfigMap `suppliers` from a file containing `[]`
   5. `kubectl apply -k k8s`, `rollout status statefulset/db --timeout=180s`, `wait --for=condition=Available deploy --all --timeout=180s`
-  6. Background `port-forward svc/web 8000:8000`, retry `curl -fsS localhost:8000/` up to 10 times
+  6. Background `port-forward svc/web 18000:8000`, retry `curl -fsS localhost:18000/` up to 10 times
   7. `if: failure()`: `kubectl -n invoice get pods -o wide`, `describe pods`, `logs --all-containers -l app` for debugging
 
 - [ ] **Step 2: Lint locally**
@@ -167,7 +169,7 @@ The job is proven only after the user approves a push of `day6`; ask then, and f
 **Files:**
 - Modify: `README.md` (new section "Run on Kubernetes (kind)" after "Run everything with Docker"; one line in the status/intro; Known limitations)
 
-- [ ] **Step 1: Write the section**: prerequisites (kind, kubectl), the command sequence from Tasks 1–2 in order (create cluster → build/load → namespace → secrets/configmap → apply → wait → port-forward), the rebuild loop (`kind load` + `kubectl -n invoice rollout restart deploy`), teardown (`kind delete cluster --name invoice`), and a 4-row table mapping each Compose service to its Kubernetes object. Under 40 lines.
+- [ ] **Step 1: Write the section**: prerequisites (kind, kubectl), the command sequence from Tasks 1–2 in order (create cluster with `--config k8s/kind-config.yaml` → build/load → namespace → secrets/configmap → apply → wait → port-forward), the rebuild loop (`kind load` + `kubectl -n invoice rollout restart deploy`), teardown (`kind delete cluster --name invoice`), and a 4-row table mapping each Compose service to its Kubernetes object. Under 40 lines.
 
 - [ ] **Step 2: Known limitations**: add "Kubernetes manifests target a local kind cluster: single Postgres replica, no Ingress, no NetworkPolicy."
 

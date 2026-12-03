@@ -4,13 +4,23 @@
 
 Extract structured data from Japanese invoice PDFs (請求書), digital or scanned, with Claude. Validate the result and register it in an ERP.
 
-> Status: weeks 1–3 of 4 are done (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, CI). The model comparison and a demo video come next. See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
+> Status: MVP complete (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, CI, Haiku vs Sonnet comparison). A 2-minute demo video is in preparation ([script](docs/demo-script.md)). See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
 
 ## How it works
 
-```
-PDF ──► text layer (pdfplumber) ──► Claude structured output ──► Invoice (Pydantic)
-         └─ page has no text? ──► Tesseract OCR (jpn)
+```mermaid
+flowchart LR
+    user(["Reviewer"]) -->|"upload PDFs / approve / reject"| web["web<br/>FastAPI + HTMX"]
+    web --> db[("PostgreSQL<br/>documents table = queue")]
+    worker["worker<br/>(N replicas)"] -->|"claim: FOR UPDATE SKIP LOCKED"| db
+    worker --> text["text layer<br/>(pdfplumber)"]
+    text -->|"no text on page"| ocr["Tesseract OCR<br/>(jpn)"]
+    text --> claude["Claude<br/>structured output"]
+    ocr --> claude
+    claude --> rules["deterministic rules"]
+    rules -->|"pass"| erp["mock ERP<br/>Idempotency-Key"]
+    rules -->|"fail"| review["needs_review"]
+    web -->|"approved edits → same rules"| rules
 ```
 
 Documents move through a PostgreSQL table used as a queue. Workers claim rows with `SELECT ... FOR UPDATE SKIP LOCKED`, so several can run side by side without taking the same document.
@@ -39,15 +49,25 @@ needs_review ──(a person rejects)───► rejected
 
 The model's original output is kept unchanged; the reviewer's version is stored next to it, so how often people had to correct the model can be measured. This is a local demo: there is no authentication.
 
-## First results (claude-haiku-5-5, 20 synthetic invoices)
+## Model comparison (50 synthetic invoices, 25 digital and 25 scanned)
 
-| Mode | Variant | Doc exact | Field acc | $/doc | s/doc |
-|---|---|---|---|---|---|
-| native (PDF to Claude) | all | 1.00 | 1.00 | 0.00044 | 2.0 |
-| pipeline (text/OCR to Claude) | digital | 1.00 | 1.00 | 0.00025 | 2.1 |
-| pipeline (text/OCR to Claude) | scanned | 0.80 | 0.98 | 0.00037 | 6.2 |
+Same prompt and settings for both models; one run on 2026-12-03, about $0.64 in total. Full per-field table: [docs/results](docs/results/2026-12-03-haiku-vs-sonnet-50.md).
 
-Both pipeline misses were OCR kanji confusions in the issuer name (印刷 → 印届, 運輸 → 運輪). Amounts, dates and tax lines were always correct, including cases where OCR read a thousands comma as a period. With a sample this small, read the numbers as a smoke test, not a benchmark.
+| Model | Mode | Doc exact (digital / scanned) | $/doc | s/doc |
+|---|---|---|---|---|
+| claude-haiku-5-5 | native (PDF to Claude) | 1.00 / 1.00 | 0.00044 | 2.0 |
+| claude-haiku-5-5 | pipeline (text/OCR to Claude) | 1.00 / **0.88** | 0.00030 | 3.6 |
+| claude-sonnet-5-5 | native | 1.00 / 1.00 | 0.00772 | 2.0 |
+| claude-sonnet-5-5 | pipeline | 1.00 / 1.00 | 0.00442 | 3.5 |
+
+All 3 misses were Haiku reading scanned PDFs through OCR text:
+
+- two registration numbers: the leading `T` came back as `イ`, and a stray `O` was inserted (`TO0932…`). The `registration_format` rule catches both, so they go to human review instead of the ERP;
+- one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so **no current rule catches it**; a rate check (`tax ≈ taxable × rate`) would.
+
+Sonnet repaired the same OCR noise every time, at about 15× the cost.
+
+**Recommendation:** on this data, sending the PDF directly to Haiku is the best trade-off: no misses, $0.00044 per document, and no Tesseract to install. The worker still uses the OCR pipeline today; switching it is the next decision. Caveats: the scans are synthetic and clean, and latency is from a single run, so read it as indicative.
 
 ## Pipeline run (claude-haiku-5-5, 10 synthetic invoices, half scanned)
 
@@ -98,6 +118,17 @@ If the ERP was down long enough for documents to end in `failed` after extractio
 UPDATE documents SET status = 'extracted', attempts = 0, next_attempt_at = now()
 WHERE status = 'failed' AND extraction IS NOT NULL;
 ```
+
+## Known limitations
+
+This is a local demo, not a hardened service. It does refuse cross-origin POSTs and uploads over 20 MB, and the container runs as a non-root user. The known gaps:
+
+- No authentication; ports are published on 127.0.0.1 only.
+- Review screen: a 409 (already reviewed) panel can show stale values; an unknown document id inside the panel returns JSON instead of HTML; an ERP 409 is reported as "ERP unavailable"; a form error on a tax line may name `tax_lines` instead of the field.
+- The PDF endpoint sends no `X-Content-Type-Options: nosniff` header.
+- `migrate` re-creates one constraint on every start (harmless, but noisy).
+- `worker --once` exits while retries are still waiting for their next attempt time.
+- Only header fields are extracted; line items are out of scope.
 
 ## License
 

@@ -97,3 +97,38 @@ def test_reject_form(client, db_url):
     assert r.status_code == 200
     assert _status(db_url, doc) == "rejected"
     assert client.post(f"/documents/{doc}/reject", data={"note": "again"}).status_code == 409
+
+
+@pytest.fixture
+def bare_client():
+    # Middleware rejects before any handler touches the database, so no Postgres is needed.
+    return TestClient(create_app(lambda: None, FakeErp()), follow_redirects=False)
+
+
+def test_upload_too_large(bare_client, monkeypatch):
+    monkeypatch.setattr("invoice_pipeline.web.app.MAX_UPLOAD_BYTES", 100)
+    r = bare_client.post("/upload", files=[("files", ("a.pdf", b"%PDF-" + b"x" * 200, "application/pdf"))])
+    assert r.status_code == 413
+
+
+def test_upload_without_length(bare_client):
+    r = bare_client.post("/upload", content=iter([b"%PDF-"]), headers={"content-type": "application/pdf"})
+    assert r.status_code == 411
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "null"])
+def test_cross_origin_post_rejected(bare_client, origin):
+    r = bare_client.post("/documents/1/reject", data={"note": "x"}, headers={"origin": origin})
+    assert r.status_code == 403
+
+
+def test_same_origin_post_passes_check(bare_client):
+    # 400 comes from the handler's PDF check, so the Origin check let it through.
+    r = bare_client.post("/upload", files=[("files", ("x.txt", b"hi", "text/plain"))],
+                         headers={"origin": "http://testserver"})
+    assert r.status_code == 400
+
+
+def test_get_with_foreign_origin_passes_check(bare_client):
+    with pytest.raises(TypeError):  # reaches the handler, which calls the dummy connect
+        bare_client.get("/documents/1/pdf", headers={"origin": "http://evil.example"})

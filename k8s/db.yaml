@@ -24,7 +24,8 @@ spec:
                 name: db
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "invoice", "-d", "invoice"]
+              # TCP, not the socket: the entrypoint's temporary init server listens on the socket only.
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "invoice", "-d", "invoice"]
             periodSeconds: 2
           resources:
             requests:

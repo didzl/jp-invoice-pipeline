@@ -1,0 +1,55 @@
+# Review UI. No authentication: reach it only through kubectl port-forward (127.0.0.1).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      initContainers:
+        # Kubernetes has no depends_on: wait here until Postgres accepts connections.
+        - name: wait-for-db
+          image: postgres:17
+          command: ["sh", "-c", "until pg_isready -h db -U invoice; do sleep 1; done"]
+      containers:
+        - name: web
+          image: jp-invoice-pipeline:latest
+          imagePullPolicy: Never
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: DATABASE_URL
+            - name: ERP_URL
+              value: http://erp:8001
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            # The index page queries the database, so ready means the DB is reachable too.
+            httpGet:
+              path: /
+              port: 8000
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 8000

@@ -4,3 +4,6 @@ kind: Kustomization
 namespace: invoice
 resources:
   - db.yaml
+  - erp.yaml
+  - web.yaml
+  - worker.yaml

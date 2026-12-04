@@ -1,0 +1,6 @@
+# kubectl apply -k k8s  (create the namespace, Secrets and ConfigMap first: see README)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: invoice
+resources:
+  - db.yaml

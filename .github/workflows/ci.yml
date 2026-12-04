@@ -79,6 +79,13 @@ jobs:
           kubectl -n invoice port-forward svc/web 18000:8000 &
           for i in $(seq 1 10); do curl -fsS -o /dev/null localhost:18000/ && exit 0; sleep 2; done
           exit 1
+      - name: Check the worker stays up
+        run: |
+          # The worker has no probe, so Available alone would miss a crash right after start.
+          sleep 10
+          restarts=$(kubectl -n invoice get pod -l app=worker -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')
+          echo "worker restarts: $restarts"
+          test "$restarts" = 0
       - name: Show cluster state on failure
         if: failure()
         run: |

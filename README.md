@@ -99,6 +99,8 @@ The same image runs from plain manifests in [`k8s/`](k8s) (Kustomize, namespace 
 | `web` | Deployment + Service, readiness on `/`, waits for the DB in an initContainer |
 | `worker` | Deployment, waits for the DB in an initContainer |
 
+Prerequisites: `.env` with `ANTHROPIC_API_KEY`, and the supplier master from `uv run python -m invoice_pipeline.synth --n 20 --seed 42 --out data/synth` (as in the Docker section).
+
 ```powershell
 kind create cluster --name invoice --config k8s/kind-config.yaml   # skip on Docker Desktop Kubernetes
 docker build -t jp-invoice-pipeline:latest .

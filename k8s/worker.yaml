@@ -1,0 +1,44 @@
+# Queue worker: OCR + Claude extraction + rules + ERP registration. No HTTP server, so no probe.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17
+          command: ["sh", "-c", "until pg_isready -h db -U invoice; do sleep 1; done"]
+      containers:
+        - name: worker
+          image: jp-invoice-pipeline:latest
+          imagePullPolicy: Never
+          command: ["python", "-m", "invoice_pipeline.worker"]
+          env:
+            # Explicit keys only, so nothing else from .env reaches the pod.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: DATABASE_URL
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: anthropic
+                  key: ANTHROPIC_API_KEY
+            - name: ERP_URL
+              value: http://erp:8001
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 1Gi  # Tesseract on scanned pages

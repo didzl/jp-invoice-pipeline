@@ -1,0 +1,54 @@
+# Mock ERP. Same image as web and worker; only the command differs (as in docker-compose.yml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: erp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: erp
+  template:
+    metadata:
+      labels:
+        app: erp
+    spec:
+      containers:
+        - name: erp
+          image: jp-invoice-pipeline:latest
+          imagePullPolicy: Never  # built locally (docker build / kind load), never pulled
+          command: ["uvicorn", "mock_erp.app:app", "--host", "0.0.0.0", "--port", "8001"]
+          env:
+            - name: SUPPLIERS_PATH
+              value: /data/synth/suppliers.json
+          ports:
+            - containerPort: 8001
+          readinessProbe:
+            httpGet:
+              path: /openapi.json
+              port: 8001
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: suppliers
+              mountPath: /data/synth
+              readOnly: true
+      volumes:
+        # Required on purpose: without the supplier master every invoice would go to needs_review.
+        - name: suppliers
+          configMap:
+            name: suppliers
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: erp
+spec:
+  selector:
+    app: erp
+  ports:
+    - port: 8001

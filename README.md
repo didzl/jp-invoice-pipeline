@@ -4,7 +4,7 @@
 
 Extract structured data from Japanese invoice PDFs (請求書), digital or scanned, with Claude. Validate the result and register it in an ERP.
 
-> Status: MVP complete (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, CI, Haiku vs Sonnet comparison). A 2-minute demo video is in preparation ([script](docs/demo-script.md)). See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
+> Status: MVP complete (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, Kubernetes manifests, CI, Haiku vs Sonnet comparison). A 2-minute demo video is in preparation ([script](docs/demo-script.md)). See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
 
 ## How it works
 
@@ -88,6 +88,32 @@ docker compose up --build
 
 Then open `http://localhost:8000` and upload PDFs from `data/synth`. Compose runs `db` (PostgreSQL), `erp` (mock ERP), `worker` (restarts on failure) and `web`, all from one image.
 
+## Run on Kubernetes
+
+The same image runs from plain manifests in [`k8s/`](k8s) (Kustomize, namespace `invoice`). CI deploys them to a [kind](https://kind.sigs.k8s.io/) cluster on every push; locally, Docker Desktop's built-in Kubernetes (kubeadm mode) works too, and then the `kind` lines are not needed.
+
+| Compose service | Kubernetes |
+|---|---|
+| `db` | StatefulSet `db` (1 replica, 1 Gi PVC) + headless Service |
+| `erp` | Deployment + Service, supplier master from ConfigMap `suppliers` |
+| `web` | Deployment + Service, readiness on `/`, waits for the DB in an initContainer |
+| `worker` | Deployment, waits for the DB in an initContainer |
+
+```powershell
+kind create cluster --name invoice --config k8s/kind-config.yaml   # skip on Docker Desktop Kubernetes
+docker build -t jp-invoice-pipeline:latest .
+kind load docker-image jp-invoice-pipeline:latest --name invoice   # skip on Docker Desktop Kubernetes
+kubectl create namespace invoice
+kubectl -n invoice create secret generic db --from-literal=POSTGRES_USER=invoice --from-literal=POSTGRES_PASSWORD=invoice --from-literal=POSTGRES_DB=invoice --from-literal=DATABASE_URL=postgresql://invoice:invoice@db:5432/invoice
+kubectl -n invoice create secret generic anthropic --from-env-file=.env
+kubectl -n invoice create configmap suppliers --from-file=suppliers.json=data/synth/suppliers.json
+kubectl apply -k k8s
+kubectl -n invoice wait --for=condition=Available deploy --all --timeout=600s   # the first Postgres init can take minutes
+kubectl -n invoice port-forward svc/web 18000:8000                 # http://localhost:18000
+```
+
+Secrets and the supplier master are created from local files and never committed. Pods only see the keys they reference. Port 18000 leaves 8000 free for Compose; nothing is exposed beyond 127.0.0.1. After a rebuild, run `kind load` again and `kubectl -n invoice rollout restart deploy`. Remove everything with `kind delete cluster --name invoice` (or `kubectl delete namespace invoice`).
+
 ## Run it without Docker
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), and Tesseract 5 with `jpn` traineddata on `PATH` (needed for scanned PDFs only).
@@ -129,6 +155,7 @@ This is a local demo, not a hardened service. It does refuse cross-origin POSTs 
 - `migrate` re-creates one constraint on every start (harmless, but noisy).
 - `worker --once` exits while retries are still waiting for their next attempt time.
 - Only header fields are extracted; line items are out of scope.
+- Kubernetes manifests target a local cluster: one Postgres replica, no Ingress, no NetworkPolicy.
 
 ## License
 

@@ -1,6 +1,7 @@
 """Evaluate extraction on a synthetic dataset.
 
 uv run python -m invoice_pipeline.eval --data data/synth --models claude-haiku-5-5 claude-sonnet-5-5 --modes pipeline native
+uv run python -m invoice_pipeline.eval --rescore reports/<stamp>.json --data data/synth   # recompute, no API calls
 """
 
 import argparse
@@ -20,6 +21,7 @@ from invoice_pipeline.ocr import TesseractEngine
 from invoice_pipeline.pricing import PRICES, cost_usd
 from invoice_pipeline.schema import Invoice
 from invoice_pipeline.text_source import get_text
+from invoice_pipeline.validate import Supplier
 
 
 def _run_one(pdf: Path, row: dict, truth: dict, model: str, mode: str, client, ocr) -> DocResult:
@@ -44,18 +46,36 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--modes", nargs="+", choices=["pipeline", "native"], default=["pipeline", "native"])
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--out", type=Path, default=Path("reports"))
+    ap.add_argument("--rescore", type=Path, help="recompute the summary from a saved report .json instead of calling the API")
     args = ap.parse_args(argv)
 
+    master = json.loads((args.data / "suppliers.json").read_text(encoding="utf-8"))
+    suppliers = {s["registration_number"]: Supplier(s["name"], s.get("tax_rounding")) for s in master}
+    args.out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    if args.rescore:
+        results = [DocResult(**r) for r in json.loads(args.rescore.read_text(encoding="utf-8"))["results"]]
+    else:
+        results = _run_all(args, stamp)
+
+    summary = summarize(results, suppliers.get)
+    md = render_markdown(summary)
+    (args.out / f"{stamp}.json").write_text(
+        json.dumps({"results": [asdict(r) for r in results], "summary": summary}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (args.out / f"{stamp}.md").write_text(md, encoding="utf-8")
+    print(md)
+
+
+def _run_all(args, stamp: str) -> list[DocResult]:
     load_dotenv()
     client, ocr = anthropic.Anthropic(), TesseractEngine()
     rows = [json.loads(l) for l in (args.data / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
-    rows = rows[: args.limit]
-    args.out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     results = []
     # Each result is appended as it lands, so a crash mid-run keeps every paid document.
     with (args.out / f"{stamp}.jsonl").open("a", encoding="utf-8") as log:
-        for row in rows:
+        for row in rows[: args.limit]:
             pdf = args.data / f"{row['id']}.pdf"
             truth = flatten(Invoice.model_validate_json(pdf.with_suffix(".json").read_text(encoding="utf-8")))
             for model in args.models:
@@ -65,15 +85,7 @@ def main(argv: list[str] | None = None) -> None:
                     log.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
                     log.flush()
                     print(f"{row['id']} {model} {mode}: {'ERROR ' + r.error if r.error else 'ok'}", flush=True)
-
-    summary = summarize(results)
-    md = render_markdown(summary)
-    (args.out / f"{stamp}.json").write_text(
-        json.dumps({"results": [asdict(r) for r in results], "summary": summary}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (args.out / f"{stamp}.md").write_text(md, encoding="utf-8")
-    print(md)
+    return results
 
 
 if __name__ == "__main__":

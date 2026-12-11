@@ -25,7 +25,9 @@ class DocResult:
 
 
 def unflatten(flat: dict) -> Invoice:
-    """Rebuild the invoice from a flattened prediction; flatten keeps every field the rules read."""
+    """Rebuild the invoice from a flattened prediction so the rules can run on saved results."""
+    # shortcut: flatten keeps one tax line per rate, so a model that splits one rate into two lines is judged
+    # on the last line only; store the raw invoice in DocResult if that ever shows up in real outputs.
     lines = [{"rate": r, "taxable_amount": flat[f"tax{r}_taxable"], "tax_amount": flat[f"tax{r}_tax"]}
              for r in (8, 10) if flat[f"tax{r}_taxable"] is not None]
     return Invoice(**{k: flat[k] for k in FIELDS if not k.startswith("tax")}, tax_lines=lines)

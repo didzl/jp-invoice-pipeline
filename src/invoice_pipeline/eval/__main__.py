@@ -41,20 +41,27 @@ def _run_one(pdf: Path, row: dict, truth: dict, model: str, mode: str, client, o
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", type=Path, default=Path("data/synth"))
+    ap.add_argument("--data", type=Path, default=Path("data/synth"),
+                    help="dataset folder: manifest.jsonl, PDFs with .json truth, and suppliers.json for the rules")
     ap.add_argument("--models", nargs="+", choices=list(PRICES), default=["claude-haiku-5-5"])
     ap.add_argument("--modes", nargs="+", choices=["pipeline", "native"], default=["pipeline", "native"])
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--out", type=Path, default=Path("reports"))
-    ap.add_argument("--rescore", type=Path, help="recompute the summary from a saved report .json instead of calling the API")
+    ap.add_argument("--rescore", type=Path, help="recompute the summary from a saved report .json (not the .jsonl log) without calling the API; "
+                    "--models, --modes and --limit are ignored")
     args = ap.parse_args(argv)
 
+    if not (args.data / "suppliers.json").exists():
+        ap.error(f"{args.data / 'suppliers.json'} not found; the rule metrics need the supplier master")
     master = json.loads((args.data / "suppliers.json").read_text(encoding="utf-8"))
     suppliers = {s["registration_number"]: Supplier(s["name"], s.get("tax_rounding")) for s in master}
     args.out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if args.rescore:
         results = [DocResult(**r) for r in json.loads(args.rescore.read_text(encoding="utf-8"))["results"]]
+        ids = {json.loads(l)["id"] for l in (args.data / "manifest.jsonl").read_text(encoding="utf-8").splitlines()}
+        if unknown := sorted({r.id for r in results} - ids):
+            ap.error(f"{args.rescore} does not match {args.data}: unknown ids {unknown[:3]}")
     else:
         results = _run_all(args, stamp)
 

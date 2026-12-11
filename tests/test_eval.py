@@ -140,3 +140,23 @@ def test_pipeline_latency_includes_text_step(tmp_path, monkeypatch):
                         lambda t, c, m: Extraction(invoice=inv, input_tokens=1, output_tokens=1, latency_s=0.0, model=m))
     r = cli._run_one(tmp_path / "x.pdf", _row(), TRUTH, "claude-haiku-5-5", "pipeline", None, None)
     assert r.latency_s >= 0.05
+
+
+def test_rescore_rejects_report_from_another_dataset(tmp_path):
+    import pytest
+
+    data = tmp_path / "data"
+    synth_main(["--n", "1", "--seed", "1", "--out", str(data)])
+    saved = tmp_path / "old.json"
+    saved.write_text(json.dumps({"results": [
+        {"id": "inv-9999", "variant": "digital", "model": "m", "mode": "pipeline", "predicted": None,
+         "truth": TRUTH, "cost_usd": 0.0, "latency_s": 0.0, "error": "x"}]}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["--rescore", str(saved), "--data", str(data), "--out", str(tmp_path / "r")])
+
+
+def test_missing_supplier_master_fails_before_any_call(tmp_path):
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.main(["--data", str(tmp_path), "--out", str(tmp_path / "r")])

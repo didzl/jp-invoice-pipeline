@@ -38,7 +38,7 @@ needs_review ──(a person rejects)───► rejected
 - **Exactly-once registration:** the worker sends `Idempotency-Key: invoice-<sha256 of the PDF>`. If the ERP accepted an invoice but the worker crashed before saving that, the retry gets the same ERP id back instead of creating a duplicate.
 
 - **Extracted fields:** issuer, qualified-invoice registration number (`T` + 13 digits), issue date, due date, total amount, and the taxable amount and tax for each rate (8% and 10%).
-- **Evaluation:** synthetic invoices come with their own ground truth, which gives per-field accuracy, document exact-match rate, cost per document and latency per document. Scores are reported separately for digital and scanned PDFs, and compared against sending the PDF to Claude directly ("native").
+- **Evaluation:** synthetic invoices come with their own ground truth, which gives per-field accuracy, document exact-match rate, cost per document and latency per document. The rules run on every prediction too, which gives the review-routing rate, the catch rate (share of wrong extractions that a rule sends to review) and the escaped count (wrong extractions that would reach the ERP). Scores are reported separately for digital and scanned PDFs, and compared against sending the PDF to Claude directly ("native").
 
 ## Review screen
 
@@ -53,17 +53,21 @@ The model's original output is kept unchanged; the reviewer's version is stored 
 
 Same prompt and settings for both models; one run on 2026-12-03, about $0.64 in total. Full per-field table: [docs/results](docs/results/2026-12-03-haiku-vs-sonnet-50.md).
 
-| Model | Mode | Doc exact (digital / scanned) | $/doc | s/doc |
-|---|---|---|---|---|
-| claude-haiku-5-5 | native (PDF to Claude) | 1.00 / 1.00 | 0.00044 | 2.0 |
-| claude-haiku-5-5 | pipeline (text/OCR to Claude) | 1.00 / **0.88** | 0.00030 | 3.6 |
-| claude-sonnet-5-5 | native | 1.00 / 1.00 | 0.00772 | 2.0 |
-| claude-sonnet-5-5 | pipeline | 1.00 / 1.00 | 0.00442 | 3.5 |
+| Model | Mode | Doc exact (digital / scanned) | $/doc | s/doc | Routed to review | Catch | Escaped |
+|---|---|---|---|---|---|---|---|
+| claude-haiku-5-5 | native (PDF to Claude) | 1.00 / 1.00 | 0.00044 | 2.0 | 0.12 | - | 0 |
+| claude-haiku-5-5 | pipeline (text/OCR to Claude) | 1.00 / **0.88** | 0.00030 | 3.6 | 0.16 | **3/3** | **0** |
+| claude-sonnet-5-5 | native | 1.00 / 1.00 | 0.00772 | 2.0 | 0.12 | - | 0 |
+| claude-sonnet-5-5 | pipeline | 1.00 / 1.00 | 0.00442 | 3.5 | 0.12 | - | 0 |
+
+Routing is 0.12 even for perfect extraction, because 6 of the 50 ground-truth invoices fail a rule by design: four issuers are left out of the supplier master and two have no registration number. All six happen to be scanned PDFs (the generator alternates digital and scanned), so do not read the routing rate by variant. Catch is `-` where there was nothing to catch. The rule metrics were recomputed from the saved run with `--rescore`, at no API cost.
 
 All 3 misses were Haiku reading scanned PDFs through OCR text:
 
 - two registration numbers: the leading `T` came back as `イ`, and a stray `O` was inserted (`TO0932…`). The `registration_format` rule catches both, so they go to human review instead of the ERP;
 - one tax line split off by one yen (taxable 128,027 / tax 12,803 instead of 128,028 / 12,802). The sum still equals the total, so `tax_sum` passes. The `tax_rounding` rule catches this kind of miss when the supplier's rounding method is known: 128,027 × 10% = 12,802.7, and a `floor` supplier must charge 12,802. This particular invoice has no registration number, so its supplier cannot be looked up and only the any-rounding check applies, which 12,803 passes; it still went to review for the missing registration number.
+
+So all 3 misses were routed to review and none would have reached the ERP. Two were caught by the rule aimed at the error. The third was caught only because the same invoice failed another rule.
 
 Sonnet repaired the same OCR noise every time, at about 15× the cost.
 
@@ -126,6 +130,7 @@ uv run pytest -q                                   # no API key needed; DB tests
 Copy-Item .env.example .env                        # then set ANTHROPIC_API_KEY
 uv run python -m invoice_pipeline.synth --n 20 --seed 42 --out data/synth
 uv run python -m invoice_pipeline.eval --data data/synth --models claude-haiku-5-5 --modes pipeline native
+uv run python -m invoice_pipeline.eval --rescore reports/<stamp>.json --data data/synth   # recompute metrics from a saved run, no API calls
 ```
 
 The queue pipeline needs Postgres (here from Compose) and the mock ERP:

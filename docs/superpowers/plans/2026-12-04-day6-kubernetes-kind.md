@@ -125,6 +125,8 @@ Run (Bash, background port-forward): `kubectl -n invoice port-forward svc/web 18
 
 Upload one PDF from `data/synth` in the browser at `http://localhost:18000`. Expected: within ~30 s it reaches `registered` with an `ERP-` id (`kubectl -n invoice logs deploy/worker` shows `processed 1`).
 
+Done 2026-12-11 on Docker Desktop Kubernetes (kubeadm, fresh cluster), following the README steps as written. `inv-0000.pdf` was uploaded through the port-forward and reached `registered` as `ERP-000001`. The extraction came from claude-haiku-5-5 with 1231 input and 238 output tokens, about $0.00024. The worker logged `processed 1`. Afterwards the namespace was deleted.
+
 - [ ] **Step 7: Data survives a db restart (Review Focus 3)**
 
 Run: `kubectl -n invoice delete pod db-0`, `kubectl -n invoice rollout status statefulset/db`, restart the web port-forward, reload `/`. Expected: the document from Step 6 is still listed.

@@ -1,0 +1,47 @@
+1
+00:00:00,000 --> 00:00:10,000
+From invoice PDF to safe ERP registration. This personal prototype makes model errors visible and allows a reviewer to correct them.
+
+2
+00:00:10,000 --> 00:00:20,000
+The application accepts invoice PDFs, stores document jobs in PostgreSQL, extracts structured fields with Claude, and applies deterministic checks before registration.
+
+3
+00:00:20,000 --> 00:00:30,000
+For this reproducible replay, the extraction is a fixed fixture, not a live model call. The original validation code checks the fields.
+
+4
+00:00:30,000 --> 00:00:40,000
+The supplier matches, the registration number is valid, and the exact tax and total reconcile. The mock ERP accepts the document.
+
+5
+00:00:40,000 --> 00:00:50,000
+I repeat the same request using the PDF hash as its idempotency key. The response returns the same invoice ID, not a duplicate.
+
+6
+00:00:50,000 --> 00:01:00,000
+Now imagine an OCR character error in the supplier name. The fixed extraction has the wrong name, although the invoice amount is correct.
+
+7
+00:01:00,000 --> 00:01:10,000
+The supplier match rule identifies the mismatch and returns a reason. The design holds the record for review rather than registering it.
+
+8
+00:01:10,000 --> 00:01:20,000
+The reviewer corrects one character. I run the same validation again, then send the corrected invoice to the real mock ERP handler.
+
+9
+00:01:20,000 --> 00:01:30,000
+A prior benchmark compared models and input approaches. Direct PDF with Haiku matched all fifty synthetic documents in one recorded run.
+
+10
+00:01:30,000 --> 00:01:40,000
+OCR Haiku missed three of twenty-five scans. All three would route to review, but one was flagged by a different failed rule.
+
+11
+00:01:40,000 --> 00:01:50,000
+The repository saves extraction before ERP registration, supports review, and includes Docker and CI. Direct PDF is a recommendation, not the worker default.
+
+12
+00:01:50,000 --> 00:02:00,000
+This is a personal MVP, not a customer deployment. Its value is measurable extraction quality, controlled exceptions, and safe integration with a mock ERP.

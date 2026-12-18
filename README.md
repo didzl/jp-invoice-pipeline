@@ -4,7 +4,7 @@
 
 Extract structured data from Japanese invoice PDFs (請求書), digital or scanned, with Claude. Validate the result and register it in an ERP.
 
-> Status: MVP complete (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, Kubernetes manifests, CI, Haiku vs Sonnet comparison). A 2-minute demo video is in preparation ([script](docs/demo-script.md)). See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
+> Status: MVP complete (extraction, evaluation, validation rules, queue worker, mock ERP, review UI, Docker Compose, Kubernetes manifests, CI, Haiku vs Sonnet comparison). **[Watch the 2-minute demo (MP4)](docs/invoice-pipeline-demo.mp4)** · [English subtitles](docs/invoice-pipeline-demo.en.srt). The video is a synthetic fixture replay of the repository validation rules and mock ERP, not a live Claude call or a recording of the PostgreSQL-backed UI. It demonstrates normal registration, supplier mismatch and correction, safe retries, and the historical synthetic model benchmark. See the [design spec](docs/superpowers/specs/2026-11-29-jp-invoice-pipeline-design.md).
 
 ## How it works
 
